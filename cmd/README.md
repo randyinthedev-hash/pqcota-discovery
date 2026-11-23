@@ -5,7 +5,7 @@ English · [한국어](README.ko.md)
 
 The CLIs (Go binaries) of the discovery stage. The names look alike, so this page sorts them into three categories by **which one to use when**. All observation is done by the collectors in ② on the target machine; accumulating what they produce centrally is [pqcota-inventory cmd](https://github.com/randyinthedev-hash/pqcota-inventory/blob/main/cmd/README.md)'s job.
 
-**Every command prints its version with `--version` (or `-version`) given alone**, for example `pqcota-nodescan v0.19.0 (go1.26.11 linux/amd64)`, and does nothing else. A build that is not a release says `not a release build`. The source commit is in the release manifest, not in this line. Given together with other arguments, `--version` is read like any other argument.
+**Every command prints its version with `--version` (or `-version`) given alone**, for example `pqcota-nodescan v0.20.0 (go1.26.11 linux/amd64)`, and does nothing else. A build that is not a release says `not a release build`. The source commit is in the release manifest, not in this line. Given together with other arguments, `--version` is read like any other argument.
 
 ## ① Access prep — setting up discovery access from the user's hosts file
 Before discovery starts, the connection details for the target nodes are defined in a **hosts file the user writes themselves** (CSV). Access secrets (accounts, SSH keys) live in that file and in the Ansible inventory generated from it (`0600`), and are **never ingested into the pqcota inventory**.

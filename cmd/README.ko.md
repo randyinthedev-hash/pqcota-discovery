@@ -5,7 +5,7 @@
 
 관측 단계의 CLI(Go 바이너리)입니다. 이름이 서로 비슷해서, 이 문서는 **언제 무엇을 쓰는가**에 따라 세 범주로 나눕니다. 모든 관측은 대상 머신에서 ②의 수집기가 합니다. 수집기가 만든 것을 중앙에 쌓는 일은 [pqcota-inventory cmd](https://github.com/randyinthedev-hash/pqcota-inventory/blob/main/cmd/README.ko.md)가 맡습니다.
 
-**모든 명령은 `--version`(또는 `-version`) 하나만 주면 판을 한 줄로 냅니다.** 예를 들면 `pqcota-nodescan v0.19.0 (go1.26.11 linux/amd64)`이고, 다른 일은 하지 않습니다. 릴리스가 아닌 빌드는 `not a release build`라고 적습니다. 소스 커밋은 이 줄이 아니라 릴리스 manifest에 있습니다. 다른 인자와 함께 주면 `--version`도 여느 인자처럼 읽힙니다.
+**모든 명령은 `--version`(또는 `-version`) 하나만 주면 판을 한 줄로 냅니다.** 예를 들면 `pqcota-nodescan v0.20.0 (go1.26.11 linux/amd64)`이고, 다른 일은 하지 않습니다. 릴리스가 아닌 빌드는 `not a release build`라고 적습니다. 소스 커밋은 이 줄이 아니라 릴리스 manifest에 있습니다. 다른 인자와 함께 주면 `--version`도 여느 인자처럼 읽힙니다.
 
 ## ① 접근 준비: 사용자의 hosts 파일로 관측 접근 설정하기
 관측을 시작하기 전에, 대상 노드의 접속 정보를 **사용자가 직접 작성하는 hosts 파일**(CSV)에 정의합니다. 접근 비밀(계정, SSH 키)은 그 파일과, 그것으로 만든 Ansible 인벤토리(`0600`)에만 있고 **pqcota 인벤토리에는 절대 적재되지 않습니다**.
