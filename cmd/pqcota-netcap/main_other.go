@@ -11,9 +11,12 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	fmt.Fprintln(os.Stderr, "pqcota-netcap is Linux-only (AF_PACKET raw sockets, CAP_NET_RAW).")
 	fmt.Fprintln(os.Stderr, "cross-compile the binary you put on the target node:")
 	fmt.Fprintln(os.Stderr, "  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./cmd/pqcota-netcap")

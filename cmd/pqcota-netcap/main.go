@@ -27,6 +27,7 @@ import (
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/machineid"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-discovery/cmd/internal/nodeid"
 	"github.com/randyinthedev-hash/pqcota-discovery/collectors/network"
 	"github.com/randyinthedev-hash/pqcota-discovery/pkg/discovery/procs"
@@ -34,6 +35,7 @@ import (
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	strict := flag.Bool("strict", false, "on failure to observe, exit 1 instead of emitting a gap and succeeding")
 	flag.Parse()
 

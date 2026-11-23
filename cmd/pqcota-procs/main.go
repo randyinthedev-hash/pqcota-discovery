@@ -12,10 +12,12 @@ import (
 	"os"
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-discovery/pkg/discovery/procs"
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	unit := flag.String("unit", "", "systemd unit name (matched via cgroup)")
 	exe := flag.String("exe", "", "executable path (exact match)")
 	cmd := flag.String("cmd", "", "cmdline regular expression")

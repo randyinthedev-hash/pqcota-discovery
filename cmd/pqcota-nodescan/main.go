@@ -21,12 +21,14 @@ import (
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/machineid"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/registry"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-discovery/cmd/internal/localview"
 	"github.com/randyinthedev-hash/pqcota-discovery/collectors/openssl"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	out := flag.String("output", "json", "output format: json | table")
 	flag.Parse()
 	if *out != "json" && *out != "table" {

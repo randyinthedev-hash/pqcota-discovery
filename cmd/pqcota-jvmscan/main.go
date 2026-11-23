@@ -36,6 +36,7 @@ import (
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/machineid"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-discovery/cmd/internal/localview"
 	"github.com/randyinthedev-hash/pqcota-discovery/cmd/internal/nodeid"
 	"github.com/randyinthedev-hash/pqcota-discovery/collectors/jvm"
@@ -64,6 +65,7 @@ public class Probe {
 `
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	recon := flag.Bool("recon", false, "recon only → JSON of discovered JVMs (no observation)")
 	pidOnly := flag.Int("pid", 0, "observe only the JVM with this PID (0 = every JVM found by recon)")
 	out := flag.String("output", "json", "output format: json | table")
