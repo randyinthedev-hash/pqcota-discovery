@@ -143,7 +143,12 @@ pqcota-netcap [--strict] <node-id> [iface] [window-seconds]
 | `UNSPECIFIED` (role not confirmed) | the peer's IP, without a port | `0` | as above, from the socket |
 
 - The role comes from the handshake and its direction. For TLS, whoever sends the ClientHello is the client and whoever sends the ServerHello is the server, so either message is enough. For SSH both sides send the same message, so netcap looks at which side sent the SYN that opened the connection. If it did not see the SYN, it calls the local side the server only when a listening socket accepts that local address and port. A missing listener alone does not make it the client, because an accepted connection outlives a closed listener. If it cannot tell, the role stays `UNSPECIFIED`; it does not guess from which port number is lower.
-- The client's source port changes with every connection, so it is used only to find the socket and is not part of the record. A client that reconnects adds to the same record's `observed_count`.
+- The client's source port changes with every connection, so it is used only to find the socket and is not part of the record. A client that reconnects adds to the same record's `observed_count` when it negotiates the same group and cipher.
+- **The negotiated group and cipher are part of the record** (from v0.26.0). Connections in one window that negotiated a different group or cipher are separate records, each with its own `observed_count`. Up to v0.25.0 they were counted in the record of the first connection seen, with its values.
+  - A connection whose negotiation was not seen (no ServerHello captured) is a record with the group and cipher empty. It is not added to a record that has them.
+  - TLS 1.2 has no group in the ServerHello, so a TLS 1.2 record has the cipher and no group. Up to v0.25.0 the cipher was left out too.
+  - A HelloRetryRequest only asks the client to try another group. Its group and cipher are not taken as the result; they come from the ServerHello that follows it. A connection that ended after a HelloRetryRequest has both empty.
+  - If one connection shows two different non-empty values for the group or the cipher, which one it negotiated is not decided: both are left empty, and standard error lists the connection with the values seen (`negotiation conflict`). The connection is still counted once.
 - When both nodes run netcap, the same connection is recorded once on each node. The records are not merged.
 
 **Without `CAP_NET_RAW` there is no observation.** In that case netcap reports the fact and how to grant it (`setcap cap_net_raw+ep`) on stderr, and emits on stdout a **gap record** with `layers_missing=[NETWORK]`. The default exit code is **0**.

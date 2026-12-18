@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -20,30 +21,84 @@ import (
 // 가짜를 넣는다.
 type attributeFunc func(localIP string, localPort uint32, remoteIP string, remotePort uint32) procs.Attribution
 
-// aggregate — 관측(핸드셰이크 메시지)을 연결로 모으고, 연결마다 앱을 짚은 뒤, 앱 키별로 엣지를 만든다.
+// aggregate — 관측(핸드셰이크 메시지)을 연결로 모으고, 연결마다 앱을 짚은 뒤, 협상 결과와 앱 키별로 엣지를 만든다.
 //
 //  1. **연결로 모은다.** TLS는 ClientHello와 ServerHello가 따로 관측된다. 같은 연결(출발 포트까지 같은
 //     것)의 관측은 하나로 합친다. 그래서 observed_count는 **핸드셰이크를 관측한 고유 연결 튜플의 수**다. 같은
-//     튜플이 구간 안에서 재사용되면 따로 세지 않는다. 협상 그룹은 ServerHello에만
-//     실리므로 그룹이 있는 관측의 값을 쓴다.
+//     튜플이 구간 안에서 재사용되면 따로 세지 않는다. 협상 그룹과 cipher는 **필드마다 따로**, 값이 있는
+//     관측에서 채운다(TLS 1.2의 ServerHello에는 cipher만 있다). HelloRetryRequest는 값을 주지 않는다(파서가
+//     비워 둔다). 한 튜플에서 비어 있지 않은 서로 다른 값을 보면 **협상 충돌**이다 — 그 연결의 그룹과 cipher를
+//     모두 비우고 다시 채우지 않는다. 판정은 본 값의 집합으로 하므로 메시지 순서·재전송에 흔들리지 않는다.
 //  2. **연결마다 앱을 짚는다.** 두 끝점이 맞는 소켓 하나로 짚는다([procs.Attributor.Conn]). 못 짚으면
 //     앱 키를 비우고 사유를 센다. 같은 목적지의 다른 연결로 대신 짚지 않는다.
-//  3. **앱 키별로 묶는다.** 묶는 키는 (관측 노드, 상대, 포트, 프로토콜, 역할, 앱 키, 종류)다. 클라이언트의 출발 포트는
-//     넣지 않는다 — 같은 서비스가 다시 붙은 연결은 한 엣지로 모이고, 같은 목적지에 붙은 두 서비스는
-//     엣지 둘이 된다. 앱 키가 빈 연결끼리는 빈 키의 엣지 하나로 모인다.
+//  3. **협상 결과와 앱 키별로 묶는다.** 묶는 키는 (관측 노드, 상대, 포트, 프로토콜, 역할, 앱 키, 종류,
+//     협상 그룹, cipher)다. 클라이언트의 출발 포트는 넣지 않는다 — 같은 서비스가 같은 결과로 다시 붙은 연결은
+//     한 엣지로 모이고, 그룹이나 cipher가 다르면 엣지 둘이 된다. 빈 값도 값이다: 협상을 보지 못한 연결은
+//     값이 있는 엣지에 섞이지 않고 빈 값의 엣지로 모인다.
 //
 // aggregated — aggregate의 결과.
 type aggregated struct {
 	edges        []*discoveryv1.ObservedEdge // 처음 본 순서
-	conns        int                         // 본 연결 수
+	conns        int                         // 본 연결(고유 튜플) 수 = 엣지 observed_count의 합
 	unattributed map[string]int              // 못 짚은 사유 → 연결 수
 	missed       []string                    // 못 짚은 연결 "로컬 → 원격: 사유"(stderr용. 결과에는 싣지 않는다)
+	conflicts    []string                    // 협상 충돌 연결 "로컬 ↔ 원격: 본 값들"(stderr용. 결과에는 싣지 않는다)
+}
+
+// negotiated — 한 연결에서 본, 비어 있지 않은 그룹·cipher 값의 집합.
+type negotiated struct {
+	groups, ciphers map[string]bool
+}
+
+func (n *negotiated) add(e *discoveryv1.ObservedEdge) {
+	if g := e.GetNegotiatedGroup(); g != "" {
+		n.groups[g] = true
+	}
+	if c := e.GetCipher(); c != "" {
+		n.ciphers[c] = true
+	}
+}
+
+// one — 집합의 값이 하나면 그 값, 없으면 "", 둘 이상이면 충돌.
+func one(m map[string]bool) (string, bool) {
+	if len(m) > 1 {
+		return "", false
+	}
+	for v := range m {
+		return v, true
+	}
+	return "", true
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// edgeKey — 엣지를 묶는 키. 필드마다 길이를 앞에 붙여 이어 값에 어떤 글자가 들어가도 경계가 옮겨지지 않는다.
+func edgeKey(e *discoveryv1.ObservedEdge) string {
+	var b strings.Builder
+	for _, f := range []string{
+		e.GetSrcNodeId(), e.GetDstAddr(), strconv.FormatUint(uint64(e.GetPort()), 10),
+		e.GetProtocol().String(), e.GetRole().String(), e.GetAppKey(), e.GetAppKeyKind(),
+		e.GetNegotiatedGroup(), e.GetCipher(),
+	} {
+		b.WriteString(strconv.Itoa(len(f)))
+		b.WriteByte(':')
+		b.WriteString(f)
+	}
+	return b.String()
 }
 
 func aggregate(obs []network.Observation, self map[string]bool, attribute attributeFunc) aggregated {
 	type conn struct {
 		tuple network.ConnTuple
 		edge  *discoveryv1.ObservedEdge
+		seen  negotiated
 	}
 	var conns []*conn
 	byConn := map[string]*conn{}
@@ -54,30 +109,40 @@ func aggregate(obs []network.Observation, self map[string]bool, attribute attrib
 		e := network.BuildEdge(o.Conn, o.HS)
 		// 연결 하나 = 관측 노드·역할·프로토콜·두 끝점. 서버 기록은 dst_addr에 클라이언트 포트가 없으므로 원격 끝점까지 본다.
 		k := fmt.Sprintf("%s|%d|%d|%s|%s", e.GetSrcNodeId(), e.GetRole(), e.GetProtocol(), o.Conn.LocalAddr, o.Conn.RemoteAddr)
-		if c, ok := byConn[k]; ok {
-			fillGroup(c.edge, e)
-			continue
+		c, ok := byConn[k]
+		if !ok {
+			c = &conn{tuple: o.Conn, edge: e, seen: negotiated{groups: map[string]bool{}, ciphers: map[string]bool{}}}
+			byConn[k] = c
+			conns = append(conns, c)
 		}
-		c := &conn{tuple: o.Conn, edge: e}
-		byConn[k] = c
-		conns = append(conns, c)
+		c.seen.add(e)
 	}
 
 	out := aggregated{conns: len(conns), unattributed: map[string]int{}}
 	byKey := map[string]*discoveryv1.ObservedEdge{}
 	var order []string
 	for _, c := range conns {
+		e := c.edge
+		g, okG := one(c.seen.groups)
+		ci, okC := one(c.seen.ciphers)
+		if okG && okC {
+			e.NegotiatedGroup, e.Cipher = g, ci
+		} else {
+			// 협상 충돌: 어느 값이 이 연결의 협상인지 알 수 없다. 둘 다 비우고, 본 값은 진단에만 남긴다.
+			e.NegotiatedGroup, e.Cipher = "", ""
+			out.conflicts = append(out.conflicts, fmt.Sprintf("%s ↔ %s: groups [%s] ciphers [%s]",
+				c.tuple.LocalAddr, c.tuple.RemoteAddr,
+				strings.Join(sortedKeys(c.seen.groups), " "), strings.Join(sortedKeys(c.seen.ciphers), " ")))
+		}
 		a := attributeConn(c.tuple, attribute)
 		if a.Key == "" {
 			out.unattributed[a.Reason]++
 			out.missed = append(out.missed, fmt.Sprintf("%s ↔ %s: %s", c.tuple.LocalAddr, c.tuple.RemoteAddr, a.Reason))
 		}
-		e := c.edge
 		e.AppKey, e.AppKeyKind = a.Key, a.Kind
-		k := fmt.Sprintf("%s|%s|%d|%d|%d|%s|%s", e.GetSrcNodeId(), e.GetDstAddr(), e.GetPort(), e.GetProtocol(), e.GetRole(), e.GetAppKey(), e.GetAppKeyKind())
+		k := edgeKey(e)
 		if ex, ok := byKey[k]; ok {
 			ex.ObservedCount += e.GetObservedCount()
-			fillGroup(ex, e)
 			continue
 		}
 		byKey[k] = e
@@ -88,14 +153,6 @@ func aggregate(obs []network.Observation, self map[string]bool, attribute attrib
 		out.edges = append(out.edges, byKey[k])
 	}
 	return out
-}
-
-// fillGroup — 그룹을 아직 모르면 다른 관측의 그룹·cipher를 쓴다(ServerHello에만 실린다).
-func fillGroup(into, e *discoveryv1.ObservedEdge) {
-	if into.GetNegotiatedGroup() == "" && e.GetNegotiatedGroup() != "" {
-		into.NegotiatedGroup = e.GetNegotiatedGroup()
-		into.Cipher = e.GetCipher()
-	}
 }
 
 // reasonBadTuple — 캡처가 준 끝점을 읽지 못했다. 정상 캡처에서는 나오지 않는다.

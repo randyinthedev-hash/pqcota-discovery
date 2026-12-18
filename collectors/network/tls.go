@@ -66,6 +66,13 @@ func parseClientHello(b []byte) (*Handshake, error) {
 	return hs, nil
 }
 
+// helloRetryRandom — HelloRetryRequest의 random(RFC 8446 §4.1.3: SHA-256("HelloRetryRequest")). ServerHello와 꼴이
+// 같은 HRR은 이 값으로만 구분된다.
+var helloRetryRandom = [32]byte{
+	0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+}
+
 func parseServerHello(b []byte) (*Handshake, error) {
 	hs := &Handshake{Protocol: "TLS", Role: "server", Version: "TLS1.2"}
 	c := &cursor{b: b}
@@ -74,8 +81,13 @@ func parseServerHello(b []byte) (*Handshake, error) {
 		return nil, errTruncated
 	}
 	hs.Version = tlsVersionName(ver)
-	if _, ok := c.take(32); !ok { // random
+	random, ok := c.take(32)
+	if !ok {
 		return nil, errTruncated
+	}
+	if [32]byte(random) == helloRetryRandom {
+		// HRR: 그룹은 요청이고 협상이 끝난 것이 아니다. 판만 읽고 그룹·cipher는 비워 둔다(Handshake.HelloRetry).
+		hs.HelloRetry = true
 	}
 	if !c.skipVec(1) { // session_id
 		return nil, errTruncated
@@ -84,11 +96,16 @@ func parseServerHello(b []byte) (*Handshake, error) {
 	if !ok {
 		return nil, errTruncated
 	}
-	hs.Cipher = tlsCipherName(cs)
+	if !hs.HelloRetry {
+		hs.Cipher = tlsCipherName(cs)
+	}
 	if _, ok := c.take(1); !ok { // compression_method
 		return nil, errTruncated
 	}
 	parseExtensions(c, hs, true)
+	if hs.HelloRetry {
+		hs.NegotiatedGroup = "" // key_share의 selected_group은 요청이다
+	}
 	return hs, nil
 }
 

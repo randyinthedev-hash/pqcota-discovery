@@ -111,6 +111,13 @@ func main() {
 	for _, m := range agg.missed { // 어느 연결이었는지 — 출발 포트는 여기에만 나온다(결과에는 없다)
 		fmt.Fprintf(os.Stderr, "[netcap]   unattributed %s\n", m)
 	}
+	if n := len(agg.conflicts); n > 0 {
+		// 한 연결에서 서로 다른 협상 값을 봤다. 어느 쪽인지 정하지 않고 그 연결의 그룹·cipher를 비웠다.
+		fmt.Fprintf(os.Stderr, "[netcap] %d connection(s) showed conflicting negotiated values; their group and cipher were left empty\n", n)
+		for _, c := range agg.conflicts {
+			fmt.Fprintf(os.Stderr, "[netcap]   negotiation conflict %s\n", c)
+		}
+	}
 }
 
 // captureUnavailableNote — 캡처를 못 열었을 때 stderr로 내는 안내. 마지막 두 줄은 실제 종료 코드와

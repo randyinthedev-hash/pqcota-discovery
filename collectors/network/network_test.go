@@ -134,6 +134,47 @@ func TestParseServerHello(t *testing.T) {
 	}
 }
 
+// helloRetryRequest — RFC 8446 §4.1.3의 HelloRetryRequest. ServerHello 꼴이고 random이 고정값이며, key_share에는
+// 고른 그룹(2바이트)만 있다.
+func helloRetryRequest() []byte {
+	random := []byte{
+		0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+		0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+	}
+	ks := tlsExt(0x0033, u16b(0x11ec)) // key_share: selected_group = X25519MLKEM768
+	sv := tlsExt(0x002b, u16b(0x0304)) // supported_versions: TLS1.3
+	exts := append(sv, ks...)
+	body := []byte{0x03, 0x03}
+	body = append(body, random...)
+	body = append(body, vec8(nil)...)
+	body = append(body, u16b(0x1302)...) // cipher_suite: TLS_AES_256_GCM_SHA384
+	body = append(body, 0x00)
+	body = append(body, vec16(exts)...)
+	return tlsRecord(handshakeMsg(2, body))
+}
+
+// N6a — HelloRetryRequest는 협상 결과가 아니다. 그룹·cipher를 채우지 않고 HelloRetry로 표시한다. 역할은 server다.
+// 보통 ServerHello는 HelloRetry가 아니고 지금처럼 읽힌다.
+func TestParseHelloRetryRequest(t *testing.T) {
+	hs, err := network.ParseTLSHandshake(helloRetryRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hs.HelloRetry || hs.Role != "server" {
+		t.Errorf("HelloRetry=%v role=%q, want true server", hs.HelloRetry, hs.Role)
+	}
+	if hs.NegotiatedGroup != "" || hs.Cipher != "" {
+		t.Errorf("group %q cipher %q taken from a HelloRetryRequest — it requests a group, it does not finish the handshake", hs.NegotiatedGroup, hs.Cipher)
+	}
+	if hs.Version != "TLS1.3" {
+		t.Errorf("version %q", hs.Version)
+	}
+	sh, err := network.ParseTLSHandshake(serverHelloX25519MLKEM())
+	if err != nil || sh.HelloRetry || sh.NegotiatedGroup != "X25519MLKEM768" {
+		t.Errorf("an ordinary ServerHello: %+v %v", sh, err)
+	}
+}
+
 // ── TD-NETWORK-3: SSH KEXINIT sntrup761x25519 관측 ──
 func TestParseSSHKexInit(t *testing.T) {
 	hs, err := network.ParseSSHKexInit(sshKexInitSntrup())

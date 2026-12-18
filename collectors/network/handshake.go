@@ -12,4 +12,8 @@ type Handshake struct {
 	Cipher          string   // 선택된 cipher suite (ServerHello) 또는 ""
 	NegotiatedGroup string   // 실제 선택된 KEX 그룹(ServerHello key_share) 또는 관측된 최선호(client)
 	OfferedGroups   []string // 후보 그룹(ClientHello supported_groups / SSH kex 목록)
+	// HelloRetry — ServerHello 꼴의 HelloRetryRequest(RFC 8446 §4.1.3·§4.1.4)다. 이 메시지의 그룹은 「이 그룹으로
+	// 다시 보내라」는 **요청**이고, cipher도 협상이 끝났다는 뜻이 아니다. 그래서 NegotiatedGroup·Cipher를 채우지 않는다.
+	// 협상 결과는 뒤따르는 ServerHello에서만 온다. 역할 판정(Role "server")에는 쓴다.
+	HelloRetry bool
 }
