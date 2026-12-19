@@ -71,9 +71,16 @@ func attached(names ...string) *jvm.Collected {
 func TestInstanceCarriesJdkSourcesAndMismatch(t *testing.T) {
 	rt := &jvm.JDK{Vendor: "Temurin", Version: "21.0.5", RuntimeVersion: "21.0.5+11"}
 	rel := &jvm.JDK{Vendor: "Eclipse Adoptium", Version: "21.0.6", RuntimeVersion: "21.0.6+7"}
-	insts := instancesOf(t, jvm.BuildDeploymentResult("n", jvm.Deployment{Key: "k", Kind: jvm.KindJarPath,
-		Members: []jvm.Member{member("/jdk", rt, rel, attached("SUN", "BC"))}}))
+	r := jvm.BuildDeploymentResult("n", jvm.Deployment{Key: "k", Kind: jvm.KindJarPath,
+		Members: []jvm.Member{member("/jdk", rt, rel, attached("SUN", "BC"))}})
+	insts := instancesOf(t, r)
 	in := insts[0]
+	// J5 메모: 두 값을 그대로 적고, 원인은 가능성으로만 적는다.
+	if n := r.GetCompleteness().GetNote(); !strings.Contains(n, "k: running JVM reports java.version 21.0.5 but /jdk/release says JAVA_VERSION 21.0.6") ||
+		!strings.Contains(n, "java.runtime.version 21.0.5+11 but /jdk/release says JAVA_RUNTIME_VERSION 21.0.6+7") ||
+		!strings.Contains(n, "may have been replaced after the JVM started") {
+		t.Errorf("note %q", n)
+	}
 	if !reflect.DeepEqual(in.JdkRuntime, rt) || !reflect.DeepEqual(in.JdkRelease, rel) {
 		t.Fatalf("sources %+v %+v", in.JdkRuntime, in.JdkRelease)
 	}
@@ -88,6 +95,10 @@ func TestInstanceCarriesJdkSourcesAndMismatch(t *testing.T) {
 		Members: []jvm.Member{member("/jdk", &jvm.JDK{Vendor: "Temurin", Version: "1.8.0_492"}, &jvm.JDK{Vendor: "Eclipse Adoptium", Version: "1.8.0_492"}, attached("SUN"))}}))
 	if len(insts[0].JdkMismatch) != 0 {
 		t.Errorf("vendor difference counted as a mismatch: %v", insts[0].JdkMismatch)
+	}
+	if n := jvm.BuildDeploymentResult("n", jvm.Deployment{Key: "k", Kind: jvm.KindJarPath,
+		Members: []jvm.Member{member("/jdk", &jvm.JDK{Vendor: "Temurin", Version: "1.8.0_492"}, &jvm.JDK{Vendor: "Eclipse Adoptium", Version: "1.8.0_492"}, attached("SUN"))}}).GetCompleteness().GetNote(); strings.Contains(n, "replaced") {
+		t.Errorf("vendor difference got a mismatch note: %q", n)
 	}
 }
 

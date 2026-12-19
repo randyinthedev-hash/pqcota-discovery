@@ -198,6 +198,23 @@ func variantOf(m Member) (key string, in variantInput) {
 	return sha256Hex(mustJSON(in)), in
 }
 
+// mismatchNote — 출처 불일치 메모. 칸마다 실행 중 JVM 값과 release 값을 그대로 적는다.
+func mismatchNote(key string, in variantInput) string {
+	var parts []string
+	for _, f := range jdkMismatch(in.JdkRuntime, in.JdkRelease) {
+		switch f {
+		case "version":
+			parts = append(parts, fmt.Sprintf("java.version %s but %s/release says JAVA_VERSION %s", in.JdkRuntime.Version, in.JavaHome, in.JdkRelease.Version))
+		case "runtime_version":
+			parts = append(parts, fmt.Sprintf("java.runtime.version %s but %s/release says JAVA_RUNTIME_VERSION %s", in.JdkRuntime.RuntimeVersion, in.JavaHome, in.JdkRelease.RuntimeVersion))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: running JVM reports %s (the JDK at that path may have been replaced after the JVM started)", key, strings.Join(parts, "; "))
+}
+
 // jdkMismatch — 두 출처에 모두 값이 있는데 다른 판 칸. 공급자 칸은 비교하지 않는다 — 같은 JDK에서도 문자열이 다른
 // 배포판이 있다(J0: Temurin 8은 release가 "Eclipse Adoptium", 실행 중 JVM이 "Temurin"). 판 칸이 다를 때 원인은
 // 단정하지 않는다. JVM 기동 뒤 그 경로의 JDK가 바뀌었을 수 있다.
@@ -519,6 +536,20 @@ func buildDeployment(node string, d Deployment, prefix string) *discoveryv1.Coll
 			sort.Strings(reasons)
 			note += " (not observed: " + strings.Join(dedup(reasons), "; ") + ")"
 		}
+	}
+	// 두 JDK 출처가 다른 JVM(계획 §3.1). 원인은 확정하지 않는다 — JDK 교체는 가능성의 하나다.
+	var mm []string
+	for _, e := range es {
+		if s := mismatchNote(d.Key, e.in); s != "" {
+			mm = append(mm, s)
+		}
+	}
+	sort.Strings(mm)
+	if mm = dedup(mm); len(mm) > 0 {
+		if note != "" {
+			note += "; "
+		}
+		note += strings.Join(mm, "; ")
 	}
 
 	props := []prop{
