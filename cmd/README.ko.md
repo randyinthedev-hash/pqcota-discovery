@@ -115,7 +115,9 @@ pqcota-jvmscan --recon
 
 무엇으로 골랐는지는 결과에 적힙니다(`pqcota:jca.app_key_kind`). 프로세스 ID는 키에 넣지 않습니다.
 
-배포본 안의 JVM은 **변형**으로 셉니다. `JAVA_HOME`, `-Djava.security.properties` 설정, 관측한 provider 체인이 같은 JVM이 변형 하나이고, 그 `count`는 **그 변형의 JVM 수**입니다. 배포본의 JVM 수는 변형 `count`의 합입니다. 버리는 것은 없습니다. 같은 배포본에서 체인이 다른 두 JVM은 변형 둘로 남고, 체인을 읽지 못한 JVM은 체인 없는 변형으로 남습니다. 배포본의 JVM을 하나도 읽지 못했으면 전처럼 갭으로 보고합니다.
+배포본 안의 JVM은 **변형**으로 셉니다. `JAVA_HOME`, `-Djava.security.properties` 설정, 두 출처가 보고한 JDK(아래), 관측한 provider가 같은 JVM이 변형 하나이고, 그 `count`는 **그 변형의 JVM 수**입니다. 「provider가 같다」는 이름과 순서가 같고, provider마다 판, 판을 읽은 방법, 클래스, 본 서비스가 같다는 뜻입니다(v0.29.0부터. v0.28.0까지는 이름만 셌습니다). 그래서 Bouncy Castle 판만 다른 두 JVM은 변형 둘입니다. attach로 본 JVM과 정적 폴백으로 읽은 JVM도 변형 둘입니다. 폴백은 판도 서비스도 보지 못하기 때문입니다. 배포본의 JVM 수는 변형 `count`의 합입니다. 버리는 것은 없습니다. 같은 배포본에서 체인이 다른 두 JVM은 변형 둘로 남고, 체인을 읽지 못한 JVM은 체인 없는 변형으로 남습니다. 배포본의 JVM을 하나도 읽지 못했으면 전처럼 갭으로 보고합니다.
+
+**변형마다 JDK를 두 출처로 싣습니다**(v0.29.0부터). attach한 에이전트가 실행 중 JVM의 `java.vendor`, `java.vendor.version`, `java.version`, `java.runtime.version`을 보고합니다. 정적 폴백은 이것을 얻지 못하므로 이 출처가 없습니다. 수집기는 `<JAVA_HOME>/release`도 **대상 프로세스의 루트를 거쳐**(`/proc/<pid>/root`) 읽습니다. 그래서 컨테이너 안의 JVM은 스캐너의 파일이 아니라 자기 파일을 냅니다. 열 수 없으면 빈 값입니다. v0.28.0까지는 이 파일을 스캐너의 파일시스템에서 읽어, 컨테이너 안 JVM에 다른 JDK의 판을 보고하거나 아무 판도 보고하지 못했습니다. 두 출처에 `version`이나 `runtime_version`이 모두 있는데 다르면, 변형의 `jdkMismatch`에 그 칸을 적고 결과의 메모에 두 값을 적습니다. 메모는 그 경로의 JDK를 JVM 기동 뒤에 바꿨을 수 있다고만 말하고, 원인을 정하지 않습니다. 공급자 문자열은 비교하지 않습니다. 같은 JDK가 다르게 보고하기도 하기 때문입니다(Temurin 8은 실행 중 JVM에서 `Temurin`, `release` 파일에서 `Eclipse Adoptium`). provider 판은 `getVersionStr`이 있으면(Java 9 이상) 그것으로, Java 8에서는 `getVersion`으로 읽고, 어느 쪽으로 읽었는지 기록합니다.
 
 **`--pid`의 결과는 고른 JVM만 다룹니다.** 결과에 `pqcota:jca.observation_scope: selected-pid`가 붙고, 같은 배포본에서 찾은 다른 JVM은 체인 없는 변형으로 남습니다. 그래서 JVM이 둘인 서비스를 `--pid`로 보면 관측한 JVM 하나와 관측하지 않은 JVM 하나가 보이고, 프로비저닝은 이 결과로 before 상태를 기록하지 않습니다.
 
