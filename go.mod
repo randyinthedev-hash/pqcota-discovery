@@ -5,8 +5,8 @@ go 1.26.4
 toolchain go1.26.12
 
 require (
-	github.com/randyinthedev-hash/pqcota-common v0.26.1
-	github.com/randyinthedev-hash/pqcota-inventory v0.26.1
+	github.com/randyinthedev-hash/pqcota-common v0.27.0
+	github.com/randyinthedev-hash/pqcota-inventory v0.27.0
 )
 
 require (
