@@ -72,13 +72,15 @@ func inspectProcess(pid int, st *JVMScanStats) (JVMProc, bool) {
 	st.WithJVM++
 
 	home := deriveJavaHomeWindows(exe, jvmDLL)
+	rel := ReadRelease(pid, home) // 리눅스가 아니므로 경로 그대로다
 	return JVMProc{
 		PID:      pid,
 		Exe:      exe,
 		App:      "", // 명령줄을 안 읽는다 — CmdlineUnavailable이 그 사실을 진다
 		JavaHome: home,
 		JavaBin:  javaBinForWindows(home, exe),
-		Version:  readReleaseVersion(home),
+		Version:  rel.versionOrEmpty(),
+		Release:  rel,
 
 		ViaLibjvm:     jvmDLL != "",
 		AttachCapable: attachCapableAt(home, AttachLibRelWindows, fileExists),

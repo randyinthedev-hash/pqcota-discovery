@@ -128,7 +128,19 @@ type propInstance struct {
 	VariantKey    string   `json:"variantKey"`
 	ChainObserved bool     `json:"chainObserved"`
 	ProviderSet   []string `json:"providerSet"`
-	ModeCounts    []struct {
+	PqcServices   string   `json:"pqcServices"`
+	JdkRuntime    *jvm.JDK `json:"jdkRuntime"`
+	JdkRelease    *jvm.JDK `json:"jdkRelease"`
+	JdkMismatch   []string `json:"jdkMismatch"`
+	Providers     []struct {
+		Name          string   `json:"name"`
+		Version       string   `json:"version"`
+		VersionMethod string   `json:"versionMethod"`
+		ClassName     string   `json:"className"`
+		ServicesSeen  bool     `json:"servicesSeen"`
+		PqcServices   []string `json:"pqcServices"`
+	} `json:"providers"`
+	ModeCounts []struct {
 		Mode  string `json:"mode"`
 		Count uint32 `json:"count"`
 	} `json:"modeCounts"`
@@ -194,8 +206,9 @@ func TestVariantKeyInputs(t *testing.T) {
 	}
 }
 
-// 수집기 → 정규화: 런타임 관측과 정적 폴백이 같은 체인을 보고하고, 같은 배포본의 다른 JVM 하나는 체인을 얻지 못했다.
-//   - 관측한 둘은 한 변형으로 묶이고 두 모드의 수가 각각 남는다.
+// 수집기 → 정규화: 런타임 관측과 정적 폴백이 같은 이름 체인을 보고하고, 같은 배포본의 다른 JVM 하나는 체인을 얻지 못했다.
+//   - v0.29.0부터 관측한 둘은 **두 변형**이다. 변형 키가 프로바이더 구조 전체를 담고, 정적 폴백은 서비스를 보지 못했다
+//     (v0.28.0까지는 이름 체인만 담아 한 변형으로 묶이고 두 모드의 수가 각각 남았다).
 //   - 못 본 JVM은 따로 변형으로 남는다.
 //   - finding의 provider_set은 비어 있다.
 //
@@ -223,29 +236,38 @@ func TestDeploymentWithStaticRuntimeAndUnobservedJVMs(t *testing.T) {
 		t.Errorf("kind = %q", props["pqcota:jca.app_key_kind"])
 	}
 	insts := instancesOf(t, r)
-	if len(insts) != 2 {
-		t.Fatalf("%d instances, want 2", len(insts))
+	if len(insts) != 3 {
+		t.Fatalf("%d instances, want 3", len(insts))
 	}
-	var observed, unobserved int
+	got := map[string]int{}
 	for _, in := range insts {
 		modes := map[string]uint32{}
 		for _, mc := range in.ModeCounts {
 			modes[mc.Mode] = mc.Count
 		}
-		if in.ChainObserved {
-			observed++
-			if in.Count != 2 || modes["static"] != 1 || modes["dynamic"] != 1 || strings.Join(in.ProviderSet, ",") != "SUN,SunRsaSign,BC" {
-				t.Errorf("observed variant: count %d modes %v chain %v", in.Count, modes, in.ProviderSet)
-			}
-		} else {
-			unobserved++
-			if in.Count != 1 || len(in.ProviderSet) != 0 || modes[""] != 1 {
+		switch {
+		case !in.ChainObserved:
+			got["unobserved"]++
+			if in.Count != 1 || len(in.ProviderSet) != 0 || len(in.Providers) != 0 || modes[""] != 1 {
 				t.Errorf("unobserved variant: count %d chain %v modes %v", in.Count, in.ProviderSet, modes)
 			}
+		case modes["static"] == 1:
+			got["static"]++
+			if in.Count != 1 || len(in.Providers) != 3 || in.Providers[2].ServicesSeen {
+				t.Errorf("static variant: count %d providers %+v", in.Count, in.Providers)
+			}
+		case modes["dynamic"] == 1:
+			got["dynamic"]++
+			if in.Count != 1 || len(in.Providers) != 3 || !in.Providers[2].ServicesSeen || len(in.Providers[2].PqcServices) != 3 {
+				t.Errorf("dynamic variant: count %d providers %+v", in.Count, in.Providers)
+			}
+		}
+		if in.ChainObserved && strings.Join(in.ProviderSet, ",") != "SUN,SunRsaSign,BC" {
+			t.Errorf("chain %v", in.ProviderSet)
 		}
 	}
-	if observed != 1 || unobserved != 1 {
-		t.Errorf("observed %d unobserved %d, want 1 1", observed, unobserved)
+	if got["unobserved"] != 1 || got["static"] != 1 || got["dynamic"] != 1 {
+		t.Errorf("variants %v, want one each", got)
 	}
 
 	want := string(r.GetCbomCyclonedx()) + string(r.GetRawCapture()) + r.GetCompleteness().GetNote()

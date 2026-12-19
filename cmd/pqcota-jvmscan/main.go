@@ -60,6 +60,12 @@ public class Probe {
       }
       System.out.println((i+1)+"|"+p.getName()+"|"+v+"|"+p.getClass().getName()+"|"+String.join(",", pqc));
     }
+    // 에이전트와 같은 JDK 줄(v0.29.0). 이 프로브는 Java 11+라 판은 늘 getVersionStr로 읽는다.
+    for (String k : new String[]{"java.vendor","java.vendor.version","java.version","java.runtime.version"}){
+      String v = System.getProperty(k);
+      if (v != null) System.out.println("PQCOTA_JDK "+k+"="+java.net.URLEncoder.encode(v, java.nio.charset.StandardCharsets.UTF_8));
+    }
+    System.out.println("PQCOTA_JDK provider.version_methods="+String.join("%2C", Collections.nCopies(ps.length, "str")));
   }
 }
 `
@@ -201,7 +207,7 @@ func main() {
 	c.Note = why + " — the machine's java launcher was started for this probe, so this is its default provider chain, not an observation of a running app (the runtime registrations of real apps are a blind spot)"
 	// 실행 중 앱이 아니므로 배포본과 섞지 않는다(`jca-launcher-default@<JAVA_HOME>`).
 	launcher := jvm.LauncherHome(javaBin)
-	emit(*out, node, []*discoveryv1.CollectionResult{jvm.BuildLauncherDefaultResult(node, launcher, c)}, false,
+	emit(*out, node, []*discoveryv1.CollectionResult{jvm.BuildLauncherDefaultResultWithRelease(node, launcher, jvm.ReadRelease(0, launcher), c)}, false,
 		"0 JVMs observed — probed the machine's java launcher instead")
 	fmt.Fprintf(os.Stderr, "[jvmscan] ⚠ %s. The machine's java launcher was started to probe instead — this is not an observation of a running app\n", why)
 	fmt.Fprintf(os.Stderr, "[jvmscan] %s: %d providers (default chain of %s)\n", node, len(c.Providers), javaBin)

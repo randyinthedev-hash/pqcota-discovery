@@ -151,27 +151,68 @@ type Member struct {
 
 // variantInput — 변형 키의 입력(결정 C). 필드 순서가 고정된 구조로 직렬화한다. 체인을 보지 못했으면 null이고,
 // 빈 체인(`[]`)과 다른 바이트다.
+//
+// v0.29.0(pqcota#12)부터 **변형에 싣는 값 전부**가 키에 들어간다: JDK 두 출처(실행 중 JVM, release 파일)와 프로바이더
+// 구조 전체(이름·판·판을 읽은 방법·클래스·서비스를 봤는지·PQC 서비스). 그래야 한 변형 안의 JVM이 싣는 값이 모두 같아
+// 변형 하나에 값 하나로 손실이 없다. 이름 체인만 넣던 v0.28.0까지는 판이 다른 JVM이 한 변형으로 합쳐졌다. 그 결과
+// 같은 이름 체인을 정적 폴백과 attach가 각각 본 JVM은 이제 두 변형이다(판·서비스를 봤는지가 다르다).
 type variantInput struct {
 	JavaHome           string `json:"java_home"`
 	SecurityProperties struct {
 		Set   bool   `json:"set"`
 		Value string `json:"value"`
 	} `json:"security_properties"`
-	ProviderChain *[]string `json:"provider_chain"`
+	JdkRuntime *JDK             `json:"jdk_runtime"`
+	JdkRelease *JDK             `json:"jdk_release"`
+	Providers  *[]providerEntry `json:"providers"`
+}
+
+// providerEntry — 변형 키와 `pqcota:jca.instances`의 프로바이더 하나(계약의 JcaProvider). PQC 서비스는 정렬한다.
+type providerEntry struct {
+	Name          string   `json:"name"`
+	Version       string   `json:"version"`
+	VersionMethod string   `json:"versionMethod"`
+	ClassName     string   `json:"className"`
+	ServicesSeen  bool     `json:"servicesSeen"`
+	PqcServices   []string `json:"pqcServices"`
 }
 
 func variantOf(m Member) (key string, in variantInput) {
 	l := parseLaunch(m.JVM.Cmdline)
 	in.JavaHome = m.JVM.JavaHome
 	in.SecurityProperties.Set, in.SecurityProperties.Value = l.secPropsSet, l.secProps
+	in.JdkRelease = m.JVM.Release
 	if m.Collected != nil {
-		chain := make([]string, 0, len(m.Collected.Providers))
+		in.JdkRuntime = m.Collected.Runtime
+		ps := make([]providerEntry, 0, len(m.Collected.Providers))
 		for _, p := range m.Collected.Providers {
-			chain = append(chain, p.Name)
+			svc := append([]string{}, p.PQCServices...)
+			sort.Strings(svc)
+			if !p.ServicesSeen {
+				svc = []string{}
+			}
+			ps = append(ps, providerEntry{p.Name, p.Version, p.VersionMethod, p.ClassName, p.ServicesSeen, svc})
 		}
-		in.ProviderChain = &chain
+		in.Providers = &ps
 	}
 	return sha256Hex(mustJSON(in)), in
+}
+
+// jdkMismatch — 두 출처에 모두 값이 있는데 다른 판 칸. 공급자 칸은 비교하지 않는다 — 같은 JDK에서도 문자열이 다른
+// 배포판이 있다(J0: Temurin 8은 release가 "Eclipse Adoptium", 실행 중 JVM이 "Temurin"). 판 칸이 다를 때 원인은
+// 단정하지 않는다. JVM 기동 뒤 그 경로의 JDK가 바뀌었을 수 있다.
+func jdkMismatch(runtime, release *JDK) []string {
+	if runtime == nil || release == nil {
+		return nil
+	}
+	var out []string
+	if runtime.Version != "" && release.Version != "" && runtime.Version != release.Version {
+		out = append(out, "version")
+	}
+	if runtime.RuntimeVersion != "" && release.RuntimeVersion != "" && runtime.RuntimeVersion != release.RuntimeVersion {
+		out = append(out, "runtime_version")
+	}
+	return out
 }
 
 func modeOf(m Member) string {
@@ -256,6 +297,11 @@ type instanceProp struct {
 	PqcServices   string      `json:"pqcServices,omitempty"`
 	ModeCounts    []modeCount `json:"modeCounts"`
 	Count         uint32      `json:"count"`
+	// v0.29.0(pqcota#12). 옛 인벤토리는 모르는 칸이라 버린다. 없음(nil)과 빈 값은 다르다.
+	JdkRuntime  *JDK            `json:"jdkRuntime,omitempty"`
+	JdkRelease  *JDK            `json:"jdkRelease,omitempty"`
+	JdkMismatch []string        `json:"jdkMismatch,omitempty"`
+	Providers   []providerEntry `json:"providers,omitempty"`
 }
 
 type modeCount struct {
@@ -320,8 +366,13 @@ func BuildDeploymentResult(node string, d Deployment) *discoveryv1.CollectionRes
 // BuildLauncherDefaultResult — 도는 JVM을 보지 않고 런처를 띄워 본 체인(프로브 경로). 실행 중 앱이 아니므로
 // 배포본과 섞지 않는다: 이름은 `jca-launcher-default@<키>`, 종류는 launcher-default다.
 func BuildLauncherDefaultResult(node, key string, c Collected) *discoveryv1.CollectionResult {
+	return BuildLauncherDefaultResultWithRelease(node, key, nil, c)
+}
+
+// BuildLauncherDefaultResultWithRelease — 런처 JDK의 release 파일(ReadRelease(0, 키))까지 싣는다. nil이면 읽지 못한 것이다.
+func BuildLauncherDefaultResultWithRelease(node, key string, release *JDK, c Collected) *discoveryv1.CollectionResult {
 	return buildDeployment(node, Deployment{Key: key, Kind: KindLauncherDefault,
-		Members: []Member{{JVM: JVMProc{JavaHome: key}, Collected: &c}}}, "jca-launcher-default@")
+		Members: []Member{{JVM: JVMProc{JavaHome: key, Release: release}, Collected: &c}}}, "jca-launcher-default@")
 }
 
 func buildDeployment(node string, d Deployment, prefix string) *discoveryv1.CollectionResult {
@@ -382,11 +433,16 @@ func buildDeployment(node string, d Deployment, prefix string) *discoveryv1.Coll
 			raws = append(raws, rm)
 		}
 		in := es[i].in
-		p := instanceProp{VariantKey: es[i].key, JavaHome: in.JavaHome, ChainObserved: in.ProviderChain != nil,
-			PqcServices: servicesOf(group), Count: uint32(len(group))}
+		p := instanceProp{VariantKey: es[i].key, JavaHome: in.JavaHome, ChainObserved: in.Providers != nil,
+			PqcServices: servicesOf(group), Count: uint32(len(group)),
+			JdkRuntime: in.JdkRuntime, JdkRelease: in.JdkRelease, JdkMismatch: jdkMismatch(in.JdkRuntime, in.JdkRelease)}
 		p.SecurityProperties.Set, p.SecurityProperties.Value = in.SecurityProperties.Set, in.SecurityProperties.Value
-		if in.ProviderChain != nil {
-			p.ProviderSet = *in.ProviderChain
+		if in.Providers != nil {
+			p.Providers = *in.Providers
+			p.ProviderSet = make([]string, 0, len(p.Providers))
+			for _, pe := range p.Providers {
+				p.ProviderSet = append(p.ProviderSet, pe.Name)
+			}
 		}
 		var modes []string
 		for m := range counts {
@@ -418,7 +474,15 @@ func buildDeployment(node string, d Deployment, prefix string) *discoveryv1.Coll
 	}
 	providerSet, services := "", ""
 	if unobserved == 0 && len(chains) == 1 {
-		providerSet, services = strings.Join(insts[0].ProviderSet, ","), insts[0].PqcServices
+		providerSet = strings.Join(insts[0].ProviderSet, ",")
+		// 이름 체인이 하나여도 변형마다 서비스가 다를 수 있다(v0.29.0부터 서비스를 봤는지가 변형을 가른다). 모두 같을 때만 싣는다.
+		services = insts[0].PqcServices
+		for _, p := range insts[1:] {
+			if p.PqcServices != services {
+				services = ""
+				break
+			}
+		}
 	}
 	mode := ""
 	switch {
@@ -480,7 +544,7 @@ func buildDeployment(node string, d Deployment, prefix string) *discoveryv1.Coll
 	return &discoveryv1.CollectionResult{
 		Envelope: &commonv1.Envelope{
 			CollectorId:      "jvm-collector",
-			CollectorVersion: "0.1.0",
+			CollectorVersion: CollectorVersion,
 			DetectionMethod:  dm,
 			CollectedAt:      timestamppb.New(now()),
 			TargetNodeId:     node,

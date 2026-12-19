@@ -8,6 +8,7 @@ package jvm
 
 import (
 	"encoding/json"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -21,12 +22,39 @@ import (
 // now — 수집 시각의 출처. 테스트가 갈아끼울 수 있게 변수로 둔다(시그니처는 건드리지 않는다).
 var now = time.Now
 
+// CollectorVersion — jvm 수집기 판(Envelope.collector_version). 0.2.0(v0.29.0): 변형에 JDK 두 출처와 프로바이더 구조를 싣는다.
+const CollectorVersion = "0.2.0"
+
+// JDK — 한 출처가 알린 JDK(계약의 JdkIdentity). 빈 칸은 그 출처에 그 값이 없었다는 뜻이다.
+type JDK struct {
+	Vendor         string `json:"vendor"`
+	VendorVersion  string `json:"vendorVersion"`
+	Version        string `json:"version"`
+	RuntimeVersion string `json:"runtimeVersion"`
+}
+
+func (j *JDK) versionOrEmpty() string {
+	if j == nil {
+		return ""
+	}
+	return j.Version
+}
+
+// 판을 읽은 방법(계약의 JcaVersionMethod). 빈 값이면 알리지 않았다(정적 폴백, 옛 에이전트).
+const (
+	VersionMethodStr    = "str"    // Provider.getVersionStr() (Java 9+)
+	VersionMethodDouble = "double" // Provider.getVersion() double (Java 8) — 끝의 0이 사라질 수 있다
+)
+
 // Provider — getProviders() 실체의 한 항목(등록 순서 포함, 수용 원칙 §2.2).
 type Provider struct {
 	Order     int
 	Name      string
 	Version   string
 	ClassName string
+	// VersionMethod — Version을 어떻게 읽었나(VersionMethodStr·VersionMethodDouble). 에이전트의 `PQCOTA_JDK
+	// provider.version_methods` 줄에서 온다. 그 줄이 없으면(옛 에이전트, 정적 폴백) 빈 값이다.
+	VersionMethod string
 
 	// PQCServices — 이 provider가 서비스하는 표준 PQC 알고리즘 이름(다섯째 칸). ServicesSeen이 false면
 	// 서비스를 보지 않은 것이다(정적 폴백, 다섯째 칸이 없던 옛 에이전트). 빈 목록과 다르다.
@@ -41,6 +69,9 @@ type Collected struct {
 	// Raw — 파싱 전 원본 텍스트. raw_capture로 실려 재정규화의 입력이 된다(§2.4 step 1).
 	Raw string
 
+	// Runtime — 실행 중 JVM이 알린 JDK(에이전트의 `PQCOTA_JDK` 줄). attach가 안 됐거나 옛 에이전트면 nil이다.
+	Runtime *JDK
+
 	// Note — 왜 강등인지. 비면 attach 폴백의 기본 사유를 쓴다.
 	//
 	// 강등에도 여러 사유가 있다. attach가 막혀 대상의 java.security를 읽은 것과, **도는 JVM이
@@ -51,10 +82,38 @@ type Collected struct {
 
 // ParseProviders — Java 사이드카 출력("N|name|version|class|PQC 서비스" 또는 정적 폴백)을 파싱.
 // 다섯째 칸이 없는 옛 출력도 읽는다 — 그때는 서비스를 보지 않은 것으로 둔다.
+//
+// `PQCOTA_JDK <키>=<값>` 줄(v0.29.0 에이전트)은 실행 중 JVM의 JDK다. 값은 퍼센트 인코딩이다. 키는 java.vendor·
+// java.vendor.version·java.version·java.runtime.version과 provider.version_methods(프로바이더 순서대로 str·double을
+// 쉼표로 이음)다. 이 줄이 하나도 없으면 Runtime은 nil이다. 옛 파서는 `PQCOTA_`로 시작하는 줄을 건너뛰므로 읽는 데 지장이 없다.
 func ParseProviders(output string) Collected {
 	c := Collected{Degraded: strings.Contains(output, "PQCOTA_STATIC_FALLBACK_BEGIN"), Raw: output}
+	var methods []string
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
+		if kv, ok := strings.CutPrefix(line, "PQCOTA_JDK "); ok {
+			k, raw, _ := strings.Cut(kv, "=")
+			v, err := url.QueryUnescape(raw)
+			if err != nil {
+				continue // 깨진 값은 지어내지 않는다 — 그 칸을 비운다
+			}
+			if c.Runtime == nil {
+				c.Runtime = &JDK{}
+			}
+			switch k {
+			case "java.vendor":
+				c.Runtime.Vendor = v
+			case "java.vendor.version":
+				c.Runtime.VendorVersion = v
+			case "java.version":
+				c.Runtime.Version = v
+			case "java.runtime.version":
+				c.Runtime.RuntimeVersion = v
+			case "provider.version_methods":
+				methods = strings.Split(v, ",")
+			}
+			continue
+		}
 		if line == "" || strings.HasPrefix(line, "PQCOTA_") ||
 			strings.HasPrefix(line, "evidence_strength=") || strings.HasPrefix(line, "gap=") {
 			continue
@@ -81,6 +140,14 @@ func ParseProviders(output string) Collected {
 		}
 		c.Providers = append(c.Providers, p)
 	}
+	// 판을 읽은 방법은 프로바이더 순서대로다. 수가 맞지 않으면 어느 것이 어느 것인지 모르므로 싣지 않는다.
+	if len(methods) == len(c.Providers) {
+		for i, m := range methods {
+			if m == VersionMethodStr || m == VersionMethodDouble {
+				c.Providers[i].VersionMethod = m
+			}
+		}
+	}
 	return c
 }
 
@@ -98,7 +165,7 @@ func GapResult(node, ident, reason string) *discoveryv1.CollectionResult {
 	return &discoveryv1.CollectionResult{
 		Envelope: &commonv1.Envelope{
 			CollectorId:      "jvm-collector",
-			CollectorVersion: "0.1.0",
+			CollectorVersion: CollectorVersion,
 			DetectionMethod:  commonv1.DetectionMethod_DETECTION_METHOD_RUNTIME_INTROSPECTION,
 			CollectedAt:      timestamppb.New(now()),
 			TargetNodeId:     node,
@@ -165,7 +232,7 @@ func BuildResultFor(node string, c Collected, ident string) *discoveryv1.Collect
 	return &discoveryv1.CollectionResult{
 		Envelope: &commonv1.Envelope{
 			CollectorId:      "jvm-collector",
-			CollectorVersion: "0.1.0",
+			CollectorVersion: CollectorVersion,
 			DetectionMethod:  dm,
 			CollectedAt:      timestamppb.New(now()),
 			TargetNodeId:     node,

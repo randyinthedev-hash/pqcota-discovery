@@ -26,7 +26,7 @@ func NewService(runner func(string, map[string]string) (Collected, error)) *Serv
 func (s *Service) Describe(_ context.Context, _ *discoveryv1.DescribeRequest) (*discoveryv1.CollectorCapabilities, error) {
 	return &discoveryv1.CollectorCapabilities{
 		CollectorId:    "jvm-collector",
-		Version:        "0.1.0",
+		Version:        CollectorVersion,
 		CryptoRuntimes: []commonv1.CryptoRuntime{commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA},
 		Layers: []commonv1.CollectionLayer{
 			commonv1.CollectionLayer_COLLECTION_LAYER_JVM_INTROSPECTION,

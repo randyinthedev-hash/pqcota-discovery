@@ -16,13 +16,15 @@ import (
 
 // JVMProc — 머신에서 발견된 실행 중 JVM 하나.
 type JVMProc struct {
-	PID       int
-	Exe       string // /proc/<pid>/exe를 따라간 결과(대개 런처 java 경로)
-	App       string // cmdline에서 뽑은 실행 앱(main 클래스 또는 -jar) — 자산 식별의 안정 키
-	JavaHome  string // exe/libjvm 경로에서 파생(best-effort, 못 짚으면 "")
-	JavaBin   string // <JavaHome>/bin/java, 없으면 Exe
-	Version   string // <JavaHome>/release의 JAVA_VERSION(best-effort, 없으면 "")
-	ViaLibjvm bool   // exe 이름이 아니라 maps의 libjvm.so로 식별됨
+	PID      int
+	Exe      string // /proc/<pid>/exe를 따라간 결과(대개 런처 java 경로)
+	App      string // cmdline에서 뽑은 실행 앱(main 클래스 또는 -jar) — 자산 식별의 안정 키
+	JavaHome string // exe/libjvm 경로에서 파생(best-effort, 못 짚으면 "")
+	JavaBin  string // <JavaHome>/bin/java, 없으면 Exe
+	Version  string // <JavaHome>/release의 JAVA_VERSION(best-effort, 없으면 ""). Release.Version과 같다
+	// Release — <JavaHome>/release(대상의 루트 기준, targetPath). 못 읽었으면 nil.
+	Release   *JDK
+	ViaLibjvm bool // exe 이름이 아니라 maps의 libjvm.so로 식별됨
 	// AttachCapable — 이 JVM의 JAVA_HOME이 jdk.attach 있는 **JDK**인가(순수 JRE면 false).
 	// ★ 이게 false여도 attach를 포기하지 않는다 — Go 네이티브 경로(①)는 JDK 없이 붙는다.
 	// 이 값은 **② JDK 클라이언트 폴백의 후보 선택**(OpenJ9 등)과 실패 사유 설명에 쓰인다.
@@ -197,10 +199,29 @@ func parseMainId(cmdline string) string {
 
 // parseReleaseVersion — JDK의 release 파일에서 JAVA_VERSION을 뽑는다. 없으면 "".
 func parseReleaseVersion(release string) string {
+	return parseRelease(release).Version
+}
+
+// parseRelease — release 파일의 네 키(IMPLEMENTOR·IMPLEMENTOR_VERSION·JAVA_VERSION·JAVA_RUNTIME_VERSION). 없는 키는 빈 칸이다.
+// 배포판마다 있는 키가 다르다(J0: Java 8 이미지 셋은 JAVA_RUNTIME_VERSION이 없고 Corretto 8은 IMPLEMENTOR도 없다).
+func parseRelease(release string) JDK {
+	var j JDK
 	for _, line := range strings.Split(release, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "JAVA_VERSION="); ok {
-			return strings.Trim(strings.TrimSpace(v), `"`)
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"`)
+		switch k {
+		case "IMPLEMENTOR":
+			j.Vendor = v
+		case "IMPLEMENTOR_VERSION":
+			j.VendorVersion = v
+		case "JAVA_VERSION":
+			j.Version = v
+		case "JAVA_RUNTIME_VERSION":
+			j.RuntimeVersion = v
 		}
 	}
-	return ""
+	return j
 }

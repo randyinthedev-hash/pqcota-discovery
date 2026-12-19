@@ -45,11 +45,13 @@ func ScanJVMs() ([]JVMProc, JVMScanStats) {
 		cmdline, _ := os.ReadFile(filepath.Join(base, "cmdline"))
 		cwd, _ := os.Readlink(filepath.Join(base, "cwd")) // 못 읽으면 빈 값 — 상대 -jar는 약한 키로 내려간다
 		cgroup, _ := os.ReadFile(filepath.Join(base, "cgroup"))
+		rel := ReadRelease(pid, home)
 		out = append(out, JVMProc{
 			PID: pid, Exe: exe, App: parseMainId(string(cmdline)), JavaHome: home,
 			Cmdline: string(cmdline), Cwd: cwd, Cgroup: string(cgroup),
 			JavaBin:       javaBinFor(home, exe),
-			Version:       readReleaseVersion(home),
+			Release:       rel,
+			Version:       rel.versionOrEmpty(),
 			ViaLibjvm:     !isJavaExe(exe) && libjvm != "",
 			AttachCapable: attachCapable(home, fileExists),
 		})

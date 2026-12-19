@@ -4,6 +4,8 @@
 package pqcota.jvm;
 
 import java.io.FileWriter;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.lang.instrument.Instrumentation;
 import java.security.Provider;
 import java.security.Security;
@@ -31,6 +33,18 @@ public final class IntrospectAgent {
               .append(pqcServices(p)).append('\n');
         }
         sb.append("PQCOTA_PROVIDERS_END\n");
+        // 실행 중 JVM의 JDK와, 프로바이더 판을 읽은 방법(v0.29.0). 값은 퍼센트 인코딩한다. 속성이 없으면(null) 줄을 쓰지 않는다.
+        // 옛 Go 파서는 PQCOTA_로 시작하는 줄을 건너뛴다.
+        jdk(sb, "java.vendor");
+        jdk(sb, "java.vendor.version"); // Java 10부터. 8에서는 null이라 쓰지 않는다
+        jdk(sb, "java.version");
+        jdk(sb, "java.runtime.version");
+        StringBuilder methods = new StringBuilder();
+        for (Provider p : Security.getProviders()) {
+            if (methods.length() > 0) methods.append(',');
+            methods.append(versionMethodOf(p));
+        }
+        line(sb, "provider.version_methods", methods.toString());
         String out = (args != null && !args.isEmpty()) ? args : "/tmp/pqcota-providers.txt";
         try (FileWriter w = new FileWriter(out)) {
             w.write(sb.toString());
@@ -61,6 +75,30 @@ public final class IntrospectAgent {
             sb.append(n);
         }
         return sb.toString();
+    }
+
+    private static void jdk(StringBuilder sb, String key) {
+        String v = System.getProperty(key);
+        if (v != null) line(sb, key, v);
+    }
+
+    private static void line(StringBuilder sb, String key, String value) {
+        try {
+            sb.append("PQCOTA_JDK ").append(key).append('=').append(URLEncoder.encode(value, "UTF-8")).append('\n');
+        } catch (UnsupportedEncodingException ignored) {
+            // UTF-8은 모든 JVM에 있다.
+        }
+    }
+
+    /** versionOf가 판을 어떻게 읽었나: "str"(getVersionStr, Java 9+) 또는 "double"(getVersion, Java 8). */
+    private static String versionMethodOf(Provider p) {
+        try {
+            Object v = Provider.class.getMethod("getVersionStr").invoke(p);
+            if (v != null) return "str";
+        } catch (Throwable ignored) {
+            // Java 8 — 아래로.
+        }
+        return "double";
     }
 
     /**

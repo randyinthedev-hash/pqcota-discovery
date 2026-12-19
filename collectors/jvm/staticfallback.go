@@ -36,7 +36,7 @@ func StaticFallbackGo(pid int, javaHome string) (Collected, error) {
 		return Collected{Degraded: true}, fmt.Errorf("JAVA_HOME unknown — the location of java.security is not known")
 	}
 	for _, rel := range javaSecurityRel {
-		p := hostPath(pid, filepath.Join(javaHome, rel))
+		p := targetPath(pid, filepath.Join(javaHome, rel))
 		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -46,15 +46,6 @@ func StaticFallbackGo(pid int, javaHome string) (Collected, error) {
 		return c, nil
 	}
 	return Collected{Degraded: true}, fmt.Errorf("java.security not found (%s)", javaHome)
-}
-
-// hostPath — 컨테이너 대상의 경로를 호스트에서 읽을 수 있게 /proc/<pid>/root를 앞에 붙인다.
-// 같은 네임스페이스면 원래 경로가 그대로 열리므로 그걸 쓴다.
-func hostPath(pid int, p string) string {
-	if _, err := os.Stat(p); err == nil {
-		return p
-	}
-	return filepath.Join("/proc", strconv.Itoa(pid), "root", p)
 }
 
 // ParseJavaSecurity — `security.provider.N=<값>` 줄을 **N 순서대로** 뽑는다(순수 함수).
